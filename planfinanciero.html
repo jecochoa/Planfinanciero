@@ -1,0 +1,876 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PlanFinanciero — Planificación del Mínimo Vital & Retiro</title>
+  <meta name="description" content="Calcula cuánto necesitas ahorrar para cubrir tus gastos básicos durante el retiro. Proyección de inflación, portafolio óptimo y diagnóstico exportable." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body, #root { height: 100%; background: #050B18; }
+    body { font-family: 'DM Sans', system-ui, sans-serif; }
+    input[type=range] { -webkit-appearance: none; height: 4px; background: #1E3454; border-radius: 2px; outline: none; cursor: pointer; }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #C9A84C; cursor: pointer; }
+    input[type=number]::-webkit-inner-spin-button { opacity: 0.5; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #050B18; }
+    ::-webkit-scrollbar-thumb { background: #1E3454; border-radius: 3px; }
+    .recharts-tooltip-wrapper { z-index: 10; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <!-- Dependencies -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/recharts/2.10.3/Recharts.min.js"></script>
+
+  <script type="text/babel">
+    const {
+      useState, useMemo
+    } = React;
+
+    const {
+      AreaChart, Area, BarChart, Bar, LineChart, Line,
+      PieChart, Pie, Cell,
+      XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer
+    } = Recharts;
+
+    // ─── CONSTANTS ────────────────────────────────────────────────────────────────
+
+    const CATEGORIAS = [
+      { key: "salud",        label: "Salud",             icon: "🏥", color: "#FF6B6B", desc: "Seguro médico, medicamentos, consultas" },
+      { key: "alimentacion", label: "Alimentación",       icon: "🍽️", color: "#51CF66", desc: "Mercado, restaurantes, insumos del hogar" },
+      { key: "educacion",    label: "Educación",          icon: "📚", color: "#339AF0", desc: "Colegios, universidades, cursos, libros" },
+      { key: "vestido",      label: "Vestido y Calzado",  icon: "👔", color: "#CC5DE8", desc: "Ropa, zapatos, accesorios personales" },
+      { key: "servicios",    label: "Servicios Públicos", icon: "💡", color: "#FFD43B", desc: "Agua, luz, gas, internet, teléfono" },
+      { key: "otros",        label: "Otros Gastos",       icon: "📦", color: "#74C0FC", desc: "Transporte, entretenimiento, gastos varios" },
+    ];
+
+    const PERFILES = {
+      conservador: {
+        label: "Conservador", emoji: "🛡️", colorHex: "#51CF66", riesgo: "Bajo",
+        descripcion: "Prioriza la preservación del capital con mínima exposición al riesgo.",
+        retornoEsperado: 7, volatilidad: "3 – 5% anual",
+        portfolio: [
+          { nombre: "CDT / Bonos del Estado", pct: 45, color: "#51CF66" },
+          { nombre: "Fondos de Deuda Pública", pct: 25, color: "#74C0FC" },
+          { nombre: "Acciones Locales",        pct: 15, color: "#FFD43B" },
+          { nombre: "REITs / Finca Raíz",      pct: 10, color: "#FFA94D" },
+          { nombre: "Efectivo / Liquidez",      pct: 5,  color: "#ADB5BD" },
+        ],
+        productos: [
+          { nombre: "CDTs bancarios AAA",           detalle: "Retorno aprox. 7–9% EA",        tipo: "Renta Fija" },
+          { nombre: "TES Colombia largo plazo",     detalle: "Retorno aprox. 8–10% EA",       tipo: "Deuda Soberana" },
+          { nombre: "Fondo de Deuda Pública",       detalle: "Gestión profesional, liquidez", tipo: "Fondo Abierto" },
+          { nombre: "ETF COLCAP (10–15%)",          detalle: "Exposición al mercado local",   tipo: "Renta Variable" },
+        ],
+        sugerencias: [
+          "Mantén 6+ meses de gastos en fondo de emergencia líquido.",
+          "Renueva CDTs escalonadamente para no perder liquidez.",
+          "Revisa anualmente si la inflación supera tu tasa de retorno.",
+          "Considera bonos indexados al IPC para proteger poder adquisitivo.",
+        ],
+      },
+      moderado: {
+        label: "Moderado", emoji: "⚖️", colorHex: "#339AF0", riesgo: "Medio",
+        descripcion: "Equilibra crecimiento y estabilidad. Acepta cierta volatilidad a cambio de mejores retornos.",
+        retornoEsperado: 10, volatilidad: "8 – 12% anual",
+        portfolio: [
+          { nombre: "Acciones Diversificadas", pct: 35, color: "#339AF0" },
+          { nombre: "Bonos / CDT",             pct: 30, color: "#51CF66" },
+          { nombre: "Fondos Balanceados",      pct: 20, color: "#74C0FC" },
+          { nombre: "REITs",                   pct: 10, color: "#FFD43B" },
+          { nombre: "Efectivo",                pct: 5,  color: "#ADB5BD" },
+        ],
+        productos: [
+          { nombre: "ETF S&P 500 (iShares/Vanguard)", detalle: "Retorno histórico ~10–12% USD",     tipo: "Renta Variable" },
+          { nombre: "Fondo Balanceado local",          detalle: "60/40 acciones / bonos",            tipo: "Fondo Mixto" },
+          { nombre: "Bonos corporativos Grado Inv.",   detalle: "8–11% EA",                          tipo: "Renta Fija" },
+          { nombre: "Acciones COLCAP selectivas",      detalle: "Bancolombia, Ecopetrol, GrupoSura", tipo: "Acciones" },
+        ],
+        sugerencias: [
+          "Rebalancea el portafolio al menos una vez al año.",
+          "Aumenta exposición a renta variable a medida que el plazo crezca.",
+          "Diversifica geográficamente con ETFs internacionales.",
+          "Mantén el 30% en renta fija como amortiguador de volatilidad.",
+        ],
+      },
+      agresivo: {
+        label: "Agresivo", emoji: "🚀", colorHex: "#FF6B6B", riesgo: "Alto",
+        descripcion: "Maximiza el crecimiento a largo plazo. Acepta alta volatilidad en busca de mayores retornos.",
+        retornoEsperado: 14, volatilidad: "15 – 25% anual",
+        portfolio: [
+          { nombre: "Acciones Internacionales",    pct: 40, color: "#FF6B6B" },
+          { nombre: "Acciones Locales",            pct: 25, color: "#CC5DE8" },
+          { nombre: "Capital Privado / Alternat.", pct: 20, color: "#FF8787" },
+          { nombre: "Bonos Corto Plazo",           pct: 10, color: "#74C0FC" },
+          { nombre: "Efectivo",                    pct: 5,  color: "#ADB5BD" },
+        ],
+        productos: [
+          { nombre: "ETF QQQ / ARK Innovation", detalle: "Tecnología y alto crecimiento",        tipo: "Renta Variable" },
+          { nombre: "Acciones individuales",     detalle: "Tech, biotech, mercados emergentes",   tipo: "Acciones" },
+          { nombre: "Capital Privado / VC",      detalle: "Startups colombianas y regionales",    tipo: "Alternativo" },
+          { nombre: "BTC / ETH (máx. 5%)",       detalle: "Exposición cripto controlada",         tipo: "Cripto" },
+        ],
+        sugerencias: [
+          "Mantén siempre al menos 3 meses de gastos en efectivo accesible.",
+          "No inviertas en activos de alto riesgo dinero que necesitarás en <5 años.",
+          "Diversifica por sector y geografía para mitigar riesgo concentrado.",
+          "Fija límites de stop-loss emocional para no vender en pánico.",
+        ],
+      },
+    };
+
+    const PREGUNTAS = [
+      {
+        q: "¿En cuántos años planeas usar principalmente este dinero?",
+        opts: [
+          { t: "Menos de 5 años",  p: 1 },
+          { t: "5 a 10 años",      p: 2 },
+          { t: "10 a 20 años",     p: 3 },
+          { t: "Más de 20 años",   p: 4 },
+        ],
+      },
+      {
+        q: "Si tu inversión cayera un 20% en un mes, ¿qué harías?",
+        opts: [
+          { t: "Vendo todo de inmediato",               p: 1 },
+          { t: "Me preocupo mucho y espero",             p: 2 },
+          { t: "Lo acepto como parte del ciclo",         p: 3 },
+          { t: "Compro más, es una oportunidad",         p: 4 },
+        ],
+      },
+      {
+        q: "¿Cuál es la estabilidad de tus ingresos?",
+        opts: [
+          { t: "Muy variable o incierta",   p: 1 },
+          { t: "Algo variable",             p: 2 },
+          { t: "Relativamente estable",     p: 3 },
+          { t: "Muy estable y predecible",  p: 4 },
+        ],
+      },
+      {
+        q: "¿Cuántos meses de gastos tienes en fondo de emergencia?",
+        opts: [
+          { t: "Ninguno",         p: 1 },
+          { t: "1 a 3 meses",     p: 2 },
+          { t: "3 a 6 meses",     p: 3 },
+          { t: "Más de 6 meses",  p: 4 },
+        ],
+      },
+      {
+        q: "¿Cuál es tu experiencia con inversiones?",
+        opts: [
+          { t: "Ninguna, soy principiante",             p: 1 },
+          { t: "Básica (CDTs, fondos comunes)",         p: 2 },
+          { t: "Intermedia (acciones, ETFs)",           p: 3 },
+          { t: "Avanzada (opciones, cripto, derivados)",p: 4 },
+        ],
+      },
+    ];
+
+    // ─── HELPERS ──────────────────────────────────────────────────────────────────
+
+    const n2 = (v) => isNaN(v) || !isFinite(v) ? 0 : v;
+
+    const fmt = (v, moneda = "COP") =>
+      new Intl.NumberFormat(moneda === "COP" ? "es-CO" : "en-US", {
+        style: "currency", currency: moneda, maximumFractionDigits: 0,
+      }).format(n2(v));
+
+    const fmtC = (v, moneda = "COP") => {
+      const safe = n2(v);
+      const sym = moneda === "COP" ? "$" : "US$";
+      if (safe >= 1e12) return `${sym}${(safe / 1e12).toFixed(2)} Bill`;
+      if (safe >= 1e9)  return `${sym}${(safe / 1e9).toFixed(2)} Mil M`;
+      if (safe >= 1e6)  return `${sym}${(safe / 1e6).toFixed(1)} M`;
+      if (safe >= 1e3)  return `${sym}${(safe / 1e3).toFixed(0)} K`;
+      return fmt(safe, moneda);
+    };
+
+    const calcCapital = (pmt, rNom, gNom, meses) => {
+      const R = rNom / 100 / 12;
+      const g = gNom / 100 / 12;
+      if (meses <= 0) return 0;
+      if (Math.abs(R - g) < 1e-6) return pmt * meses;
+      return pmt * (1 - Math.pow((1 + g) / (1 + R), meses)) / (R - g);
+    };
+
+    const calcAhorro = (capital, existente, rNom, meses) => {
+      const R = rNom / 100 / 12;
+      if (meses <= 0) return capital;
+      const fvExistente = n2(existente) * Math.pow(1 + R, meses);
+      const faltante = capital - fvExistente;
+      if (faltante <= 0) return 0;
+      if (R === 0) return faltante / meses;
+      return faltante * R / (Math.pow(1 + R, meses) - 1);
+    };
+
+    // ─── COMPONENTS ───────────────────────────────────────────────────────────────
+
+    const CustomTooltip = ({ active, payload, label, moneda }) => {
+      if (!active || !payload || !payload.length) return null;
+      return (
+        <div style={{ background: "#0D1B2E", border: "1px solid #1E3454", borderRadius: 8, padding: "10px 14px" }}>
+          <p style={{ color: "#8899BB", fontSize: 12, marginBottom: 6 }}>{label}</p>
+          {payload.map((e, i) => (
+            <p key={i} style={{ color: e.color, fontSize: 13, fontWeight: 600 }}>
+              {e.name}: {fmtC(e.value, moneda)}
+            </p>
+          ))}
+        </div>
+      );
+    };
+
+    const Slider = ({ label, value, min, max, step = 1, onChange, unit = "", sublabel }) => (
+      <div style={{ marginBottom: 20 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+          <span style={{ color: "#8899BB", fontSize: 13 }}>{label}</span>
+          <span style={{ color: "#C9A84C", fontWeight: 700, fontSize: 16 }}>{value}{unit}</span>
+        </div>
+        {sublabel && <p style={{ color: "#4A6080", fontSize: 11, marginBottom: 6 }}>{sublabel}</p>}
+        <input type="range" min={min} max={max} step={step} value={value}
+          onChange={(e) => onChange(Number(e.target.value))}
+          style={{ width: "100%", accentColor: "#C9A84C" }} />
+        <div style={{ display: "flex", justifyContent: "space-between" }}>
+          <span style={{ color: "#4A6080", fontSize: 11 }}>{min}{unit}</span>
+          <span style={{ color: "#4A6080", fontSize: 11 }}>{max}{unit}</span>
+        </div>
+      </div>
+    );
+
+    const Metric = ({ label, value, sub, color = "#C9A84C", big }) => (
+      <div style={{ background: "#0D1B2E", border: "1px solid #1E3454", borderRadius: 12, padding: "16px 20px", textAlign: "center" }}>
+        <p style={{ color: "#8899BB", fontSize: 12, marginBottom: 6 }}>{label}</p>
+        <p style={{ color, fontSize: big ? 22 : 18, fontWeight: 700, lineHeight: 1.2 }}>{value}</p>
+        {sub && <p style={{ color: "#4A6080", fontSize: 11, marginTop: 4 }}>{sub}</p>}
+      </div>
+    );
+
+    // ─── MAIN ─────────────────────────────────────────────────────────────────────
+
+    function App() {
+      const [tab, setTab] = useState(0);
+      const [gastos, setGastos] = useState({ salud: 0, alimentacion: 0, educacion: 0, vestido: 0, servicios: 0, otros: 0 });
+      const [ingreso, setIngreso] = useState(0);
+      const [moneda, setMoneda] = useState("COP");
+      const [inflacion, setInflacion] = useState(6);
+      const [aniosProy, setAniosProy] = useState(10);
+      const [ahorroActual, setAhorroActual] = useState(0);
+      const [aniosAhorro, setAniosAhorro] = useState(20);
+      const [aniosRetiro, setAniosRetiro] = useState(25);
+      const [tasaRetorno, setTasaRetorno] = useState(10);
+      const [usarTasaPortfolio, setUsarTasaPortfolio] = useState(false);
+      const [respuestas, setRespuestas] = useState({});
+      const [perfil, setPerfil] = useState(null);
+      const [historial, setHistorial] = useState([]);
+      const [simNombre, setSimNombre] = useState("");
+
+      const gastoTotal = useMemo(() => Object.values(gastos).reduce((a, b) => a + n2(Number(b)), 0), [gastos]);
+      const gastoFuturo = useMemo(() => gastoTotal * Math.pow(1 + inflacion / 100, aniosProy), [gastoTotal, inflacion, aniosProy]);
+      const tasaEfectiva = useMemo(() => {
+        if (usarTasaPortfolio && perfil) return PERFILES[perfil].retornoEsperado;
+        return tasaRetorno;
+      }, [tasaRetorno, usarTasaPortfolio, perfil]);
+      const capitalNecesario = useMemo(() => calcCapital(gastoFuturo, tasaEfectiva, inflacion, aniosRetiro * 12), [gastoFuturo, tasaEfectiva, inflacion, aniosRetiro]);
+      const ahorroMes = useMemo(() => calcAhorro(capitalNecesario, ahorroActual, tasaEfectiva, aniosAhorro * 12), [capitalNecesario, ahorroActual, tasaEfectiva, aniosAhorro]);
+      const pctIngreso = useMemo(() => n2(ingreso) > 0 ? (ahorroMes / n2(ingreso)) * 100 : 0, [ahorroMes, ingreso]);
+      const puntaje = useMemo(() => Object.values(respuestas).reduce((a, b) => a + b, 0), [respuestas]);
+      const pregCompletadas = Object.keys(respuestas).length;
+
+      const proyData = useMemo(() => {
+        const yr = new Date().getFullYear();
+        return Array.from({ length: Math.min(aniosProy, 30) + 1 }, (_, i) => ({
+          año: `${yr + i}`,
+          "Gasto Mensual": Math.round(gastoTotal * Math.pow(1 + inflacion / 100, i)),
+          "Gasto Anual":   Math.round(gastoTotal * 12 * Math.pow(1 + inflacion / 100, i)),
+        }));
+      }, [gastoTotal, inflacion, aniosProy]);
+
+      const crecData = useMemo(() => {
+        const yr = new Date().getFullYear();
+        const R = tasaEfectiva / 100 / 12;
+        const maxY = Math.min(aniosAhorro, 40);
+        return Array.from({ length: maxY + 1 }, (_, i) => {
+          const m = i * 12;
+          const fvEx = n2(ahorroActual) * Math.pow(1 + R, m);
+          const fvAh = R > 0 ? ahorroMes * (Math.pow(1 + R, m) - 1) / R : ahorroMes * m;
+          const total = fvEx + fvAh;
+          const aportes = n2(ahorroActual) + ahorroMes * m;
+          return {
+            año: `${yr + i}`,
+            "Capital Acumulado": Math.round(total),
+            "Meta": Math.round(capitalNecesario),
+            "Aportes": Math.round(aportes),
+            "Rendimientos": Math.round(Math.max(0, total - aportes)),
+          };
+        });
+      }, [ahorroActual, ahorroMes, tasaEfectiva, aniosAhorro, capitalNecesario]);
+
+      const calcularPerfil = () => {
+        const p = puntaje <= 10 ? "conservador" : puntaje <= 15 ? "moderado" : "agresivo";
+        setPerfil(p);
+        setTab(4);
+      };
+
+      const perfilInfo = perfil ? PERFILES[perfil] : PERFILES.moderado;
+
+      const guardarSim = () => {
+        const sim = {
+          nombre: simNombre || `Simulación ${historial.length + 1}`,
+          fecha: new Date().toLocaleString("es-CO"),
+          gastoTotal, gastoFuturo, capitalNecesario, ahorroMes,
+          inflacion, aniosAhorro, aniosRetiro, tasaEfectiva,
+          perfil, pctIngreso,
+        };
+        setHistorial(h => [sim, ...h.slice(0, 4)]);
+        setSimNombre("");
+      };
+
+      const exportPDF = () => {
+        const el = document.getElementById("print-content");
+        if (!el) return;
+        const w = window.open("", "_blank");
+        w.document.write(`<!DOCTYPE html><html><head>
+          <title>Diagnóstico Financiero</title>
+          <style>
+            body { font-family: Georgia, serif; color: #111; margin: 0; padding: 40px; }
+            h1 { color: #0A2740; border-bottom: 3px solid #C9A84C; padding-bottom: 10px; }
+            h2 { color: #0A2740; margin-top: 30px; font-size: 16px; }
+            .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 16px 0; }
+            .card { background: #f5f7fa; border: 1px solid #dde; border-radius: 8px; padding: 14px; }
+            .label { font-size: 11px; color: #666; }
+            .value { font-size: 18px; font-weight: bold; color: #0A2740; }
+            .gold { color: #C9A84C; }
+            table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+            th { background: #0A2740; color: #fff; padding: 8px; font-size: 12px; text-align: left; }
+            td { padding: 8px; border-bottom: 1px solid #eee; font-size: 12px; }
+            tr:nth-child(even) td { background: #f9f9f9; }
+            ul { padding-left: 20px; }
+            li { margin-bottom: 8px; font-size: 13px; line-height: 1.5; }
+            .footer { margin-top: 40px; font-size: 11px; color: #999; text-align: center; border-top: 1px solid #eee; padding-top: 16px; }
+            @media print { body { padding: 20px; } }
+          </style>
+        </head><body>${el.innerHTML}</body></html>`);
+        w.document.close();
+        setTimeout(() => w.print(), 400);
+      };
+
+      // ── STYLES ────────────────────────────────────────────────────────────────
+
+      const S = {
+        root:   { background: "#050B18", minHeight: "100vh", color: "#F0F4FF" },
+        header: { background: "linear-gradient(135deg,#0A1628 0%,#0D2040 100%)", borderBottom: "1px solid #1E3454", padding: "16px 24px", display: "flex", alignItems: "center", justifyContent: "space-between" },
+        logo:   { fontSize: 20, fontWeight: 800, letterSpacing: -0.5, color: "#F0F4FF" },
+        nav:    { display: "flex", background: "#08111E", borderBottom: "1px solid #1E3454", overflowX: "auto" },
+        tabBtn: (a) => ({ padding: "14px 18px", fontSize: 13, fontWeight: a ? 700 : 400, color: a ? "#C9A84C" : "#4A6080", background: "none", border: "none", borderBottom: `2px solid ${a ? "#C9A84C" : "transparent"}`, cursor: "pointer", whiteSpace: "nowrap" }),
+        main:   { maxWidth: 960, margin: "0 auto", padding: "28px 20px 60px" },
+        card:   { background: "#0D1B2E", border: "1px solid #1E3454", borderRadius: 14, padding: "24px", marginBottom: 20 },
+        cardSm: { background: "#0D1B2E", border: "1px solid #1E3454", borderRadius: 10, padding: "14px 18px", marginBottom: 12 },
+        label:  { color: "#8899BB", fontSize: 12, marginBottom: 6, display: "block" },
+        input:  { width: "100%", background: "#071020", border: "1px solid #1E3454", borderRadius: 8, padding: "10px 14px", color: "#F0F4FF", fontSize: 14, boxSizing: "border-box" },
+        btn:    (c = "#C9A84C") => ({ background: c, color: "#050B18", border: "none", borderRadius: 8, padding: "12px 24px", fontWeight: 700, fontSize: 14, cursor: "pointer" }),
+        btnOut: { background: "none", color: "#C9A84C", border: "1px solid #C9A84C", borderRadius: 8, padding: "10px 20px", fontWeight: 600, fontSize: 13, cursor: "pointer" },
+        title:  { fontSize: 22, fontWeight: 800, color: "#F0F4FF", marginBottom: 6 },
+        sub:    { fontSize: 14, color: "#8899BB", marginBottom: 24 },
+        grid2:  { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginBottom: 16 },
+        grid3:  { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 14, marginBottom: 16 },
+        hr:     { border: "none", borderTop: "1px solid #1E3454", margin: "20px 0" },
+        tag:    (c) => ({ background: `${c}22`, color: c, fontSize: 11, padding: "3px 10px", borderRadius: 20, fontWeight: 600 }),
+      };
+
+      // ── TABS RENDERERS ────────────────────────────────────────────────────────
+
+      const renderGastos = () => (
+        <div>
+          <p style={S.title}>💰 Gastos del Mínimo Vital</p>
+          <p style={S.sub}>Ingresa cuánto gastas mensualmente en cada categoría</p>
+          <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
+            {["COP", "USD"].map(m => (
+              <button key={m} onClick={() => setMoneda(m)}
+                style={{ ...S.btnOut, background: moneda === m ? "#C9A84C" : "none", color: moneda === m ? "#050B18" : "#C9A84C" }}>
+                {m}
+              </button>
+            ))}
+          </div>
+          {CATEGORIAS.map(cat => (
+            <div key={cat.key} style={{ ...S.cardSm, display: "flex", alignItems: "center", gap: 14 }}>
+              <span style={{ fontSize: 24 }}>{cat.icon}</span>
+              <div style={{ flex: 1 }}>
+                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                  <span style={{ color: "#F0F4FF", fontWeight: 600, fontSize: 14 }}>{cat.label}</span>
+                  <span style={{ color: cat.color, fontWeight: 700, fontSize: 14 }}>{fmtC(Number(gastos[cat.key]) || 0, moneda)}</span>
+                </div>
+                <p style={{ color: "#4A6080", fontSize: 11, marginBottom: 8 }}>{cat.desc}</p>
+                <input type="number" min="0" placeholder="0"
+                  value={gastos[cat.key] || ""}
+                  onChange={e => setGastos({ ...gastos, [cat.key]: e.target.value })}
+                  style={{ ...S.input, padding: "8px 12px" }} />
+              </div>
+            </div>
+          ))}
+          <hr style={S.hr} />
+          <div style={S.card}>
+            <label style={S.label}>Ingreso mensual neto (opcional)</label>
+            <input type="number" min="0" placeholder="0" value={ingreso || ""}
+              onChange={e => setIngreso(Number(e.target.value))} style={S.input} />
+          </div>
+          <div style={{ ...S.card, background: "linear-gradient(135deg,#0A1E35,#0D2540)" }}>
+            <div style={S.grid3}>
+              <Metric label="Gasto Mensual Total" value={fmtC(gastoTotal, moneda)} color="#C9A84C" big />
+              <Metric label="Gasto Anual Total" value={fmtC(gastoTotal * 12, moneda)} color="#51CF66" big />
+              <Metric label="% sobre Ingresos"
+                value={n2(ingreso) > 0 ? `${((gastoTotal / n2(ingreso)) * 100).toFixed(1)}%` : "—"}
+                color={n2(ingreso) > 0 && gastoTotal / n2(ingreso) > 0.7 ? "#FF6B6B" : "#74C0FC"} big />
+            </div>
+            {gastoTotal > 0 && (
+              <div>
+                <p style={{ color: "#8899BB", fontSize: 12, marginBottom: 10 }}>Distribución del gasto</p>
+                <div style={{ display: "flex", height: 12, borderRadius: 6, overflow: "hidden", gap: 2 }}>
+                  {CATEGORIAS.map(cat => {
+                    const pct = (Number(gastos[cat.key]) || 0) / gastoTotal * 100;
+                    if (!pct) return null;
+                    return <div key={cat.key} style={{ width: `${pct}%`, background: cat.color }} />;
+                  })}
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", marginTop: 8 }}>
+                  {CATEGORIAS.map(cat => {
+                    const v = Number(gastos[cat.key]) || 0;
+                    if (!v) return null;
+                    return <span key={cat.key} style={{ fontSize: 11, color: cat.color }}>{cat.icon} {cat.label}: {((v/gastoTotal)*100).toFixed(0)}%</span>;
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+          <button onClick={() => setTab(1)} style={{ ...S.btn(), width: "100%" }}>Continuar → Proyección con Inflación</button>
+        </div>
+      );
+
+      const renderProyeccion = () => (
+        <div>
+          <p style={S.title}>📈 Proyección con Inflación</p>
+          <p style={S.sub}>¿Cuánto costará tu mismo nivel de vida en el futuro?</p>
+          <div style={S.card}>
+            <Slider label="Inflación anual esperada" value={inflacion} min={1} max={25} onChange={setInflacion} unit="%" sublabel="Colombia: histórico ~6-8% | Escenario base 6%" />
+            <Slider label="Período de proyección" value={aniosProy} min={1} max={30} onChange={setAniosProy} unit=" años" />
+          </div>
+          {gastoTotal === 0 ? (
+            <div style={{ ...S.card, textAlign: "center", color: "#4A6080" }}>⚠️ Primero ingresa tus gastos en la pestaña anterior</div>
+          ) : (
+            <>
+              <div style={S.grid3}>
+                <Metric label="Gasto actual mensual" value={fmtC(gastoTotal, moneda)} sub="Hoy" />
+                <Metric label={`Gasto en ${aniosProy} años`} value={fmtC(gastoFuturo, moneda)} color="#FF6B6B" sub={`Con ${inflacion}% inflación`} big />
+                <Metric label="Factor de aumento" value={`×${(gastoFuturo / gastoTotal).toFixed(2)}`} color="#FFD43B" />
+              </div>
+              <div style={S.card}>
+                <p style={{ color: "#8899BB", fontSize: 13, marginBottom: 16 }}>Evolución del gasto mensual</p>
+                <ResponsiveContainer width="100%" height={260}>
+                  <AreaChart data={proyData} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="gM" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#C9A84C" stopOpacity={0.3} />
+                        <stop offset="95%" stopColor="#C9A84C" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1E3454" />
+                    <XAxis dataKey="año" stroke="#4A6080" tick={{ fontSize: 11 }} />
+                    <YAxis stroke="#4A6080" tick={{ fontSize: 11 }} tickFormatter={v => fmtC(v, moneda)} width={90} />
+                    <Tooltip content={<CustomTooltip moneda={moneda} />} />
+                    <Area type="monotone" dataKey="Gasto Mensual" stroke="#C9A84C" fill="url(#gM)" strokeWidth={2} />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+              <button onClick={() => setTab(2)} style={{ ...S.btn(), width: "100%" }}>Continuar → Calcular Plan de Ahorro</button>
+            </>
+          )}
+        </div>
+      );
+
+      const renderAhorro = () => (
+        <div>
+          <p style={S.title}>🏦 Plan de Ahorro e Inversión</p>
+          <p style={S.sub}>¿Cuánto capital necesitas y cuánto debes ahorrar mensualmente?</p>
+          <div style={S.card}>
+            <label style={S.label}>Ahorro / inversión que ya tienes hoy</label>
+            <input type="number" min="0" placeholder="0" value={ahorroActual || ""}
+              onChange={e => setAhorroActual(Number(e.target.value))} style={{ ...S.input, marginBottom: 16 }} />
+            <Slider label="Años de acumulación" value={aniosAhorro} min={1} max={40} onChange={setAniosAhorro} unit=" años" sublabel="Tiempo para ahorrar e invertir antes de necesitar el capital" />
+            <Slider label="Años de retiro (vida futura a cubrir)" value={aniosRetiro} min={5} max={40} onChange={setAniosRetiro} unit=" años" />
+            <Slider label="Tasa de retorno anual de inversión" value={tasaRetorno} min={1} max={25} onChange={setTasaRetorno} unit="%" />
+            {perfil && (
+              <div style={{ display: "flex", alignItems: "center", gap: 10, background: "#071020", borderRadius: 8, padding: "10px 14px" }}>
+                <input type="checkbox" checked={usarTasaPortfolio} onChange={e => setUsarTasaPortfolio(e.target.checked)} />
+                <span style={{ color: "#8899BB", fontSize: 13 }}>Usar tasa del portafolio ({PERFILES[perfil].retornoEsperado}% — perfil {PERFILES[perfil].label})</span>
+              </div>
+            )}
+          </div>
+          {gastoTotal === 0 ? (
+            <div style={{ ...S.card, textAlign: "center", color: "#4A6080" }}>⚠️ Primero ingresa tus gastos</div>
+          ) : (
+            <>
+              <div style={S.grid2}>
+                <Metric label="Gasto mensual al retiro" value={fmtC(gastoFuturo, moneda)} sub={`En ${aniosAhorro} años`} />
+                <Metric label="Capital necesario al retiro" value={fmtC(capitalNecesario, moneda)} color="#FF6B6B" sub={`Para ${aniosRetiro} años`} big />
+              </div>
+              <div style={S.grid3}>
+                <Metric label="Ahorro mensual requerido" value={fmtC(ahorroMes, moneda)} color="#51CF66" big />
+                <Metric label="% del ingreso a ahorrar" value={n2(ingreso) > 0 ? `${pctIngreso.toFixed(1)}%` : "—"}
+                  color={pctIngreso > 50 ? "#FF6B6B" : pctIngreso > 30 ? "#FFD43B" : "#51CF66"} />
+                <Metric label="Tasa de retorno" value={`${tasaEfectiva}% EA`} sub={usarTasaPortfolio ? "Del portafolio" : "Manual"} />
+              </div>
+              {ahorroMes === 0 && n2(ahorroActual) > 0 && (
+                <div style={{ background: "#0B2D0B", border: "1px solid #51CF6644", borderRadius: 10, padding: "12px 16px", marginBottom: 16, fontSize: 13, color: "#99FF99" }}>
+                  🎉 ¡Tu ahorro actual es suficiente con el retorno proyectado!
+                </div>
+              )}
+              <div style={S.card}>
+                <p style={{ color: "#8899BB", fontSize: 13, marginBottom: 16 }}>Crecimiento del capital acumulado</p>
+                <ResponsiveContainer width="100%" height={280}>
+                  <AreaChart data={crecData} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="gC" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#51CF66" stopOpacity={0.3} />
+                        <stop offset="95%" stopColor="#51CF66" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1E3454" />
+                    <XAxis dataKey="año" stroke="#4A6080" tick={{ fontSize: 11 }} />
+                    <YAxis stroke="#4A6080" tick={{ fontSize: 11 }} tickFormatter={v => fmtC(v, moneda)} width={90} />
+                    <Tooltip content={<CustomTooltip moneda={moneda} />} />
+                    <Legend wrapperStyle={{ fontSize: 12, color: "#8899BB" }} />
+                    <Area type="monotone" dataKey="Capital Acumulado" stroke="#51CF66" fill="url(#gC)" strokeWidth={2} />
+                    <Area type="monotone" dataKey="Meta" stroke="#C9A84C" fill="none" strokeWidth={2} strokeDasharray="6 4" />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+              <div style={S.card}>
+                <p style={{ color: "#8899BB", fontSize: 13, marginBottom: 16 }}>Aportes propios vs rendimientos generados</p>
+                <ResponsiveContainer width="100%" height={220}>
+                  <BarChart data={crecData.filter((_, i) => i % 2 === 0)} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1E3454" />
+                    <XAxis dataKey="año" stroke="#4A6080" tick={{ fontSize: 11 }} />
+                    <YAxis stroke="#4A6080" tick={{ fontSize: 11 }} tickFormatter={v => fmtC(v, moneda)} width={90} />
+                    <Tooltip content={<CustomTooltip moneda={moneda} />} />
+                    <Legend wrapperStyle={{ fontSize: 12, color: "#8899BB" }} />
+                    <Bar dataKey="Aportes" stackId="a" fill="#339AF0" />
+                    <Bar dataKey="Rendimientos" stackId="a" fill="#C9A84C" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+              <button onClick={() => setTab(3)} style={{ ...S.btn(), width: "100%" }}>Continuar → Definir mi Perfil de Riesgo</button>
+            </>
+          )}
+        </div>
+      );
+
+      const renderPerfil = () => (
+        <div>
+          <p style={S.title}>🎯 Perfil de Riesgo Inversionista</p>
+          <p style={S.sub}>5 preguntas para determinar tu portafolio óptimo</p>
+          <div style={{ background: "#071020", borderRadius: 8, height: 6, marginBottom: 24, overflow: "hidden" }}>
+            <div style={{ height: "100%", background: "#C9A84C", width: `${(pregCompletadas / 5) * 100}%`, transition: "width .3s" }} />
+          </div>
+          {PREGUNTAS.map((preg, qi) => (
+            <div key={qi} style={{ ...S.card, marginBottom: 14 }}>
+              <p style={{ color: "#F0F4FF", fontWeight: 600, fontSize: 15, marginBottom: 14 }}>
+                <span style={{ color: "#C9A84C" }}>{qi + 1}. </span>{preg.q}
+              </p>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {preg.opts.map((opt, oi) => {
+                  const sel = respuestas[qi] === opt.p;
+                  return (
+                    <button key={oi} onClick={() => setRespuestas({ ...respuestas, [qi]: opt.p })}
+                      style={{ textAlign: "left", padding: "10px 14px", borderRadius: 8, cursor: "pointer",
+                        background: sel ? "#1A2F10" : "#071020", border: `1px solid ${sel ? "#51CF66" : "#1E3454"}`,
+                        color: sel ? "#51CF66" : "#8899BB", fontSize: 13, fontWeight: sel ? 600 : 400 }}>
+                      {sel ? "✓ " : ""}{opt.t}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+          {pregCompletadas === 5 ? (
+            <div style={{ ...S.card, background: "linear-gradient(135deg,#0A1E35,#0D2540)", textAlign: "center" }}>
+              <p style={{ color: "#8899BB", fontSize: 13, marginBottom: 6 }}>Puntaje obtenido</p>
+              <p style={{ fontSize: 36, fontWeight: 800, color: "#C9A84C", marginBottom: 4 }}>{puntaje} / 20</p>
+              <p style={{ color: "#F0F4FF", fontSize: 14, marginBottom: 16 }}>
+                Perfil estimado: <strong style={{ color: puntaje <= 10 ? "#51CF66" : puntaje <= 15 ? "#339AF0" : "#FF6B6B" }}>
+                  {puntaje <= 10 ? "Conservador 🛡️" : puntaje <= 15 ? "Moderado ⚖️" : "Agresivo 🚀"}
+                </strong>
+              </p>
+              <button onClick={calcularPerfil} style={{ ...S.btn(), width: "100%" }}>Ver mi Portafolio Recomendado →</button>
+            </div>
+          ) : (
+            <div style={{ ...S.card, textAlign: "center", color: "#4A6080" }}>
+              Responde las {5 - pregCompletadas} pregunta(s) restante(s) para continuar
+            </div>
+          )}
+        </div>
+      );
+
+      const renderPortafolio = () => (
+        <div>
+          <p style={S.title}>📊 Portafolio de Inversión Recomendado</p>
+          {!perfil ? (
+            <div style={{ ...S.card, textAlign: "center", color: "#4A6080" }}>⚠️ Primero completa el cuestionario de perfil</div>
+          ) : (
+            <>
+              <div style={{ ...S.card, background: "linear-gradient(135deg,#0A1E35,#0D2540)", display: "flex", alignItems: "center", gap: 20 }}>
+                <span style={{ fontSize: 52 }}>{perfilInfo.emoji}</span>
+                <div>
+                  <div style={{ display: "flex", gap: 8, marginBottom: 6 }}>
+                    <span style={S.tag(perfilInfo.colorHex)}>Perfil {perfilInfo.label}</span>
+                    <span style={S.tag("#FFD43B")}>Riesgo {perfilInfo.riesgo}</span>
+                    <span style={S.tag("#74C0FC")}>~{perfilInfo.retornoEsperado}% EA</span>
+                  </div>
+                  <p style={{ color: "#F0F4FF", fontSize: 14 }}>{perfilInfo.descripcion}</p>
+                  <p style={{ color: "#4A6080", fontSize: 12, marginTop: 4 }}>Volatilidad: {perfilInfo.volatilidad}</p>
+                </div>
+              </div>
+              <div style={S.grid2}>
+                <div style={S.card}>
+                  <p style={{ color: "#8899BB", fontSize: 13, marginBottom: 10 }}>Distribución</p>
+                  <ResponsiveContainer width="100%" height={200}>
+                    <PieChart>
+                      <Pie data={perfilInfo.portfolio.map(p => ({ name: p.nombre, value: p.pct }))}
+                        cx="50%" cy="50%" innerRadius={50} outerRadius={90} paddingAngle={3} dataKey="value">
+                        {perfilInfo.portfolio.map((p, i) => <Cell key={i} fill={p.color} />)}
+                      </Pie>
+                      <Tooltip formatter={v => `${v}%`} contentStyle={{ background: "#0D1B2E", border: "1px solid #1E3454", borderRadius: 8, fontSize: 12 }} />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+                <div style={S.card}>
+                  <p style={{ color: "#8899BB", fontSize: 13, marginBottom: 10 }}>Composición</p>
+                  {perfilInfo.portfolio.map((p, i) => (
+                    <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+                      <div style={{ width: 10, height: 10, borderRadius: "50%", background: p.color, flexShrink: 0 }} />
+                      <div style={{ flex: 1 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between" }}>
+                          <span style={{ color: "#F0F4FF", fontSize: 12 }}>{p.nombre}</span>
+                          <span style={{ color: p.color, fontWeight: 700, fontSize: 12 }}>{p.pct}%</span>
+                        </div>
+                        <div style={{ height: 4, background: "#071020", borderRadius: 2, marginTop: 3 }}>
+                          <div style={{ width: `${p.pct}%`, height: "100%", background: p.color, borderRadius: 2 }} />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div style={S.card}>
+                <p style={{ color: "#8899BB", fontSize: 13, marginBottom: 14 }}>🔍 Productos recomendados</p>
+                <div style={S.grid2}>
+                  {perfilInfo.productos.map((p, i) => (
+                    <div key={i} style={{ background: "#071020", borderRadius: 8, padding: "12px 14px", border: "1px solid #1E3454" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                        <span style={{ color: "#F0F4FF", fontWeight: 600, fontSize: 13 }}>{p.nombre}</span>
+                        <span style={S.tag(perfilInfo.colorHex)}>{p.tipo}</span>
+                      </div>
+                      <p style={{ color: "#51CF66", fontSize: 12 }}>{p.detalle}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div style={S.card}>
+                <p style={{ color: "#8899BB", fontSize: 13, marginBottom: 14 }}>💡 Sugerencias clave</p>
+                {perfilInfo.sugerencias.map((s, i) => (
+                  <div key={i} style={{ display: "flex", gap: 10, marginBottom: 10 }}>
+                    <span style={{ color: "#C9A84C", flexShrink: 0 }}>→</span>
+                    <p style={{ color: "#F0F4FF", fontSize: 13 }}>{s}</p>
+                  </div>
+                ))}
+              </div>
+              <button onClick={() => setTab(5)} style={{ ...S.btn(), width: "100%" }}>Continuar → Diagnóstico y Exportar</button>
+            </>
+          )}
+        </div>
+      );
+
+      const renderDiagnostico = () => {
+        const yr = new Date().getFullYear();
+        const pInfo = perfil ? PERFILES[perfil] : null;
+        return (
+          <div>
+            <p style={S.title}>📋 Diagnóstico Financiero</p>
+            <p style={S.sub}>Resumen completo y exportación PDF</p>
+            <div style={{ ...S.cardSm, display: "flex", gap: 10, alignItems: "center" }}>
+              <input placeholder="Nombre de esta simulación" value={simNombre} onChange={e => setSimNombre(e.target.value)} style={{ ...S.input, flex: 1 }} />
+              <button onClick={guardarSim} style={{ ...S.btn("#339AF0"), whiteSpace: "nowrap" }}>💾 Guardar</button>
+            </div>
+            {historial.length > 0 && (
+              <div style={S.card}>
+                <p style={{ color: "#8899BB", fontSize: 13, marginBottom: 14 }}>📊 Historial de Simulaciones</p>
+                <div style={{ overflowX: "auto" }}>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                    <thead>
+                      <tr>
+                        {["Simulación","Capital Req.","Ahorro/mes","Tasa","Perfil"].map(h => (
+                          <th key={h} style={{ textAlign: "left", padding: "8px 10px", color: "#4A6080", borderBottom: "1px solid #1E3454" }}>{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {historial.map((sim, i) => (
+                        <tr key={i}>
+                          <td style={{ padding: "8px 10px", color: "#F0F4FF", borderBottom: "1px solid #0F2030" }}>{sim.nombre}</td>
+                          <td style={{ padding: "8px 10px", color: "#FF6B6B", borderBottom: "1px solid #0F2030" }}>{fmtC(sim.capitalNecesario, moneda)}</td>
+                          <td style={{ padding: "8px 10px", color: "#51CF66", borderBottom: "1px solid #0F2030" }}>{fmtC(sim.ahorroMes, moneda)}</td>
+                          <td style={{ padding: "8px 10px", color: "#74C0FC", borderBottom: "1px solid #0F2030" }}>{sim.tasaEfectiva}%</td>
+                          <td style={{ padding: "8px 10px", borderBottom: "1px solid #0F2030" }}>
+                            {sim.perfil ? <span style={{ color: PERFILES[sim.perfil].colorHex }}>{PERFILES[sim.perfil].label}</span> : "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* Hidden print content */}
+            <div id="print-content" style={{ display: "none" }}>
+              <h1>📋 Diagnóstico Financiero Personal</h1>
+              <p>Generado el {new Date().toLocaleDateString("es-CO", { year: "numeric", month: "long", day: "numeric" })}</p>
+              <h2>1. Gastos del Mínimo Vital</h2>
+              <div className="grid">
+                {CATEGORIAS.map(cat => (
+                  <div className="card" key={cat.key}>
+                    <div className="label">{cat.icon} {cat.label}</div>
+                    <div className="value">{fmt(Number(gastos[cat.key]) || 0, moneda)}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="card"><div className="label">TOTAL MENSUAL</div><div className="value gold">{fmt(gastoTotal, moneda)}</div></div>
+              <h2>2. Proyección con Inflación</h2>
+              <div className="grid">
+                <div className="card"><div className="label">Inflación anual</div><div className="value">{inflacion}%</div></div>
+                <div className="card"><div className="label">Período</div><div className="value">{aniosProy} años</div></div>
+                <div className="card"><div className="label">Gasto mensual en {yr + aniosProy}</div><div className="value">{fmt(gastoFuturo, moneda)}</div></div>
+                <div className="card"><div className="label">Factor inflación</div><div className="value">×{(gastoFuturo/gastoTotal).toFixed(2)}</div></div>
+              </div>
+              <h2>3. Plan de Ahorro e Inversión</h2>
+              <div className="grid">
+                <div className="card"><div className="label">Ahorro actual</div><div className="value">{fmt(ahorroActual, moneda)}</div></div>
+                <div className="card"><div className="label">Años acumulación</div><div className="value">{aniosAhorro} años</div></div>
+                <div className="card"><div className="label">Años de retiro</div><div className="value">{aniosRetiro} años</div></div>
+                <div className="card"><div className="label">Tasa de retorno</div><div className="value">{tasaEfectiva}% EA</div></div>
+                <div className="card"><div className="label">CAPITAL NECESARIO</div><div className="value gold">{fmt(capitalNecesario, moneda)}</div></div>
+                <div className="card"><div className="label">AHORRO MENSUAL REQUERIDO</div><div className="value gold">{fmt(ahorroMes, moneda)}</div></div>
+              </div>
+              {pInfo && <>
+                <h2>4. Perfil y Portafolio</h2>
+                <div className="card"><div className="label">Perfil</div><div className="value">{pInfo.emoji} {pInfo.label} — Riesgo {pInfo.riesgo}</div><p>{pInfo.descripcion}</p></div>
+                <table>
+                  <thead><tr><th>Activo</th><th>%</th></tr></thead>
+                  <tbody>{pInfo.portfolio.map((p,i) => <tr key={i}><td>{p.nombre}</td><td>{p.pct}%</td></tr>)}</tbody>
+                </table>
+              </>}
+              <h2>5. Conclusiones</h2>
+              <ul>
+                {gastoTotal > 0 && <li>Tu gasto mensual actual es <strong>{fmt(gastoTotal, moneda)}</strong>. Con {inflacion}% de inflación anual, en {aniosProy} años necesitarás <strong>{fmt(gastoFuturo, moneda)}/mes</strong>.</li>}
+                {gastoTotal > 0 && <li>Para cubrir {aniosRetiro} años de retiro necesitas acumular <strong>{fmt(capitalNecesario, moneda)}</strong> en {aniosAhorro} años.</li>}
+                {gastoTotal > 0 && <li>Debes ahorrar <strong>{fmt(ahorroMes, moneda)}/mes</strong> con retorno del {tasaEfectiva}% EA.</li>}
+                {n2(ingreso) > 0 && pctIngreso > 0 && <li>Esto equivale al <strong>{pctIngreso.toFixed(1)}%</strong> de tu ingreso mensual.</li>}
+                {pInfo && <li>Tu perfil <strong>{pInfo.label}</strong>: retorno esperado ~{pInfo.retornoEsperado}% EA, volatilidad {pInfo.volatilidad}.</li>}
+              </ul>
+              {historial.length > 0 && <>
+                <h2>6. Historial de Simulaciones</h2>
+                <table>
+                  <thead><tr><th>Nombre</th><th>Capital</th><th>Ahorro/mes</th><th>Tasa</th><th>Perfil</th></tr></thead>
+                  <tbody>{historial.map((sim, i) => <tr key={i}><td>{sim.nombre}</td><td>{fmt(sim.capitalNecesario, moneda)}</td><td>{fmt(sim.ahorroMes, moneda)}</td><td>{sim.tasaEfectiva}%</td><td>{sim.perfil ? PERFILES[sim.perfil].label : "—"}</td></tr>)}</tbody>
+                </table>
+              </>}
+              <div className="footer">PlanFinanciero — Generado el {new Date().toLocaleDateString("es-CO")} | Documento orientativo. No reemplaza asesoría financiera profesional.</div>
+            </div>
+
+            {/* Visible summary */}
+            <div style={{ ...S.card, background: "linear-gradient(135deg,#0A1E35,#0D2540)" }}>
+              <p style={{ color: "#C9A84C", fontWeight: 700, fontSize: 16, marginBottom: 16 }}>📌 Resumen Ejecutivo</p>
+              <div style={S.grid2}>
+                <Metric label="Gasto mensual hoy" value={fmtC(gastoTotal, moneda)} />
+                <Metric label={`Gasto en ${aniosProy} años`} value={fmtC(gastoFuturo, moneda)} color="#FF6B6B" />
+                <Metric label="Capital necesario" value={fmtC(capitalNecesario, moneda)} color="#FF6B6B" big />
+                <Metric label="Ahorro mensual" value={fmtC(ahorroMes, moneda)} color="#51CF66" big />
+                <Metric label="Tasa de retorno" value={`${tasaEfectiva}% EA`} color="#74C0FC" />
+                <Metric label="% ingreso a ahorrar" value={n2(ingreso) > 0 ? `${pctIngreso.toFixed(1)}%` : "—"} color="#FFD43B" />
+              </div>
+              <div style={{ background: "#071020", borderRadius: 8, padding: "14px 16px", marginTop: 12 }}>
+                <p style={{ color: "#C9A84C", fontWeight: 600, fontSize: 13, marginBottom: 10 }}>🎯 Conclusiones</p>
+                {[
+                  gastoTotal > 0 && `Tu gasto mensual es ${fmtC(gastoTotal, moneda)}. Con ${inflacion}% inflación, en ${aniosProy} años será ${fmtC(gastoFuturo, moneda)}/mes.`,
+                  gastoTotal > 0 && `Necesitas acumular ${fmtC(capitalNecesario, moneda)} para cubrir ${aniosRetiro} años de retiro.`,
+                  gastoTotal > 0 && `Ahorrando ${fmtC(ahorroMes, moneda)}/mes con ${tasaEfectiva}% EA durante ${aniosAhorro} años lo lograrás.`,
+                  n2(ingreso) > 0 && pctIngreso > 0 && `Eso es el ${pctIngreso.toFixed(1)}% de tu ingreso. ${pctIngreso > 50 ? "⚠️ Alto: considera ampliar el plazo." : pctIngreso > 30 ? "⚡ Manejable con disciplina." : "✅ Porcentaje razonable."}`,
+                  perfil && `Perfil ${perfilInfo.label}: retorno esperado ~${perfilInfo.retornoEsperado}% EA.`,
+                ].filter(Boolean).map((c, i) => (
+                  <p key={i} style={{ color: "#F0F4FF", fontSize: 13, display: "flex", gap: 8, marginBottom: 8 }}>
+                    <span style={{ color: "#C9A84C", flexShrink: 0 }}>{i + 1}.</span> {c}
+                  </p>
+                ))}
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 12 }}>
+              <button onClick={exportPDF} style={{ ...S.btn(), flex: 1, fontSize: 15 }}>📄 Exportar PDF</button>
+              <button onClick={() => setTab(0)} style={{ ...S.btnOut, flex: 1 }}>🔄 Nueva Simulación</button>
+            </div>
+          </div>
+        );
+      };
+
+      const TABS = [
+        { label: "Gastos", icon: "💰" },
+        { label: "Proyección", icon: "📈" },
+        { label: "Ahorro", icon: "🏦" },
+        { label: "Perfil", icon: "🎯" },
+        { label: "Portafolio", icon: "📊" },
+        { label: "Diagnóstico", icon: "📋" },
+      ];
+      const renders = [renderGastos, renderProyeccion, renderAhorro, renderPerfil, renderPortafolio, renderDiagnostico];
+
+      return (
+        <div style={S.root}>
+          <div style={S.header}>
+            <div>
+              <span style={S.logo}>Plan<span style={{ color: "#C9A84C" }}>●</span>Financiero</span>
+              <p style={{ color: "#4A6080", fontSize: 11, marginTop: 2 }}>Planificación del Mínimo Vital & Retiro</p>
+            </div>
+            <div style={{ textAlign: "right" }}>
+              <p style={{ color: "#C9A84C", fontSize: 14, fontWeight: 700 }}>{fmtC(gastoTotal, moneda)} / mes</p>
+              <p style={{ color: "#4A6080", fontSize: 11 }}>{perfil ? `Perfil: ${PERFILES[perfil].label}` : "Sin perfil aún"}</p>
+            </div>
+          </div>
+          <div style={S.nav}>
+            {TABS.map((t, i) => (
+              <button key={i} onClick={() => setTab(i)} style={S.tabBtn(tab === i)}>
+                <span style={{ marginRight: 5 }}>{t.icon}</span>{t.label}
+              </button>
+            ))}
+          </div>
+          <div style={{ background: "#08111E", padding: "8px 24px", display: "flex", alignItems: "center", gap: 6, borderBottom: "1px solid #0F2030" }}>
+            {TABS.map((_, i) => (
+              <div key={i} onClick={() => setTab(i)} style={{
+                width: i === tab ? 24 : 8, height: 8, borderRadius: 4,
+                background: i < tab ? "#51CF66" : i === tab ? "#C9A84C" : "#1E3454",
+                cursor: "pointer", transition: "all .3s",
+              }} />
+            ))}
+            <span style={{ color: "#4A6080", fontSize: 11, marginLeft: 8 }}>Paso {tab + 1} de {TABS.length} — {TABS[tab].label}</span>
+          </div>
+          <div style={S.main}>{renders[tab]()}</div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
